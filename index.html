@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Endless</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&display=swap">
+<style>
+  :root{--bg:#0d1512;--fg:#f3ece0;--dim:#8a948e;--accent:#d98a5c;--line:#ffffff1a}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 20% 0%,#3a2a1c55,transparent 50%),radial-gradient(ellipse at 80% 100%,#1c3a3455,transparent 55%),var(--bg);
+    color:var(--fg);font-family:Calibri,Carlito,"Segoe UI",sans-serif;display:flex;flex-direction:column;align-items:center;padding:32px 16px;gap:18px}
+  h1{font-family:"DM Serif Display",Georgia,serif;font-weight:400;font-size:28px;margin:0}
+  .sub{color:var(--dim);font-size:12px;margin-top:-12px}
+  .seg{display:flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:999px;background:#ffffff08}
+  .seg button{background:none;border:0;color:var(--dim);padding:7px 16px;border-radius:999px;cursor:pointer;font-size:13px}
+  .seg button.on{background:#ffffff14;color:var(--fg)}
+  select{background:#ffffff08;color:var(--fg);border:1px solid var(--line);border-radius:999px;padding:8px 34px 8px 16px;font-size:14px;min-width:210px;font-family:inherit}
+  #stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;max-width:760px;gap:16px;min-height:300px}
+  .tag{color:var(--accent);font-size:11px;letter-spacing:.25em}
+  #title{font-family:"DM Serif Display",Georgia,serif;font-weight:400;font-size:clamp(40px,9vw,84px);line-height:1.02;margin:0;transition:opacity .25s}
+  #prompt{color:#cfd6d1;font-size:18px;line-height:1.5;max-width:560px;margin:0}
+  #hint{color:var(--dim);font-size:14px;font-style:italic;margin:0}
+  .row{display:flex;gap:10px;align-items:center}
+  .btn{border:1px solid var(--line);background:#ffffff08;color:var(--fg);padding:10px 20px;border-radius:999px;cursor:pointer;font-size:14px}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#1a0f08;font-weight:600}
+  .btn:disabled{opacity:.5;cursor:wait}
+  #timer{font-variant-numeric:tabular-nums;font-size:22px;min-width:64px;text-align:center}
+  #timer.low{color:#ff7a6b}
+  #err{color:#ff9a8b;font-size:13px;max-width:520px;text-align:center}
+  #title.spinning{filter:blur(2px);opacity:.55;transform:translateY(2px)}
+  #title.pop{animation:pop .45s cubic-bezier(.2,1.6,.4,1)}
+  @keyframes pop{0%{transform:scale(.88);opacity:.3}100%{transform:scale(1);opacity:1}}
+  #prompt{transition:opacity .3s}
+  .dots::after{content:"";animation:d 1s steps(4) infinite}
+  @keyframes d{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+</style>
+</head>
+<body>
+<h1>Endless</h1>
+<div class="sub">speaking practice</div>
+
+<div class="seg" id="modes">
+  <button data-m="cuff" class="on">🧠 Off the cuff</button>
+  <button data-m="deep">🔍 Deep research</button>
+</div>
+<select id="cat"></select>
+
+<div id="stage">
+  <div class="tag" id="tag">READY</div>
+  <h2 id="title">Spin to begin</h2>
+  <p id="prompt"></p>
+  <p id="hint"></p>
+  <div id="err"></div>
+</div>
+
+<div class="row">
+  <button class="btn primary" id="spin">Spin</button>
+  <button class="btn" id="start">Start 1 min timer</button>
+  <span id="timer"></span>
+  <button class="btn" id="mute" title="Toggle sound" style="padding:10px 14px">🔊</button>
+</div>
+
+<script src="prompts.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const state = {mode:'cuff', bags:{}, last:null, tick:null};
+
+// Category dropdown is built from prompts.js, so new categories appear automatically.
+$('cat').innerHTML = '<option value="all">✦ Everything</option>' +
+  Object.entries(PROMPTS).map(([k,c])=>`<option value="${k}">${c.label}</option>`).join('');
+
+const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; };
+const itemsFor = cat => cat==='all'
+  ? Object.entries(PROMPTS).flatMap(([k,c])=>c.items.map(i=>({cat:c.label,i})))
+  : PROMPTS[cat].items.map(i=>({cat:PROMPTS[cat].label,i}));
+
+// Shuffle-bag: every prompt shows once before any repeats.
+function next(){
+  const cat = $('cat').value;
+  let bag = state.bags[cat];
+  if(!bag || !bag.length){
+    bag = state.bags[cat] = shuffle(itemsFor(cat));
+    if(bag.length>1 && state.last && bag[bag.length-1].i===state.last) bag.unshift(bag.pop());
+  }
+  return bag.pop();
+}
+
+// ---- sound (WebAudio, no files) ----
+let ac, muted = false;
+function tone(freq, dur, type='triangle', vol=.12, when=0){
+  if(muted) return;
+  ac ??= new (window.AudioContext||window.webkitAudioContext)();
+  if(ac.state==='suspended') ac.resume();
+  const t = ac.currentTime + when, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t+dur);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t+dur);
+}
+// Slot-machine reel: a plastic flapper snapping over a metal pin (noise click + short metallic ping + dull thud).
+function noise(dur, freq, q, vol, type='bandpass', when=0){
+  if(muted) return;
+  ac ??= new (window.AudioContext||window.webkitAudioContext)();
+  if(ac.state==='suspended') ac.resume();
+  const t = ac.currentTime + when, len = Math.floor(ac.sampleRate*dur);
+  const buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
+  for(let i=0;i<len;i++) d[i] = (Math.random()*2-1) * Math.pow(1-i/len, 3);
+  const src = ac.createBufferSource(); src.buffer = buf;
+  const f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+  const g = ac.createGain(); g.gain.value = vol;
+  src.connect(f).connect(g).connect(ac.destination); src.start(t);
+}
+function tick(p){
+  const j = 1 + (Math.random()-.5)*.1;
+  noise(.03, 1500*j, 2.5, .3);                              // rounder, lower click (less sharp than before)
+  tone((650 - 150*p)*j, .045, 'triangle', .06);             // wooden "tock" that sinks as the wheel slows
+  tone(95*j, .05, 'sine', .05);                             // soft reel thud
+}
+// Lever pull at the start: a short rising whirr, then a soft clunk.
+function lever(){
+  noise(.18, 700, 1.2, .12);
+  tone(180, .14, 'sawtooth', .02); tone(260, .12, 'sawtooth', .02, .06);
+  tone(80, .18, 'sine', .1, .16);
+}
+// Gentle bell: sine fundamental + soft overtones, long decay.
+const chime = () => [[523,1],[784,.5],[1047,.25]].forEach(([f,v])=>tone(f, 1.2, 'sine', .12*v));
+
+// ---- spin: cycle random titles, decelerating, then land on the real pick ----
+let spinning = false;
+function spin(){
+  if(spinning) return;
+  spinning = true; stopTimer(); lever();
+  const all = itemsFor('all'), final = next(); state.last = final.i;
+  const steps = 26, t = $('title');
+  $('spin').disabled = true; $('prompt').textContent = ''; $('hint').textContent = '';
+  $('tag').textContent = 'SPINNING'; t.classList.remove('pop'); t.classList.add('spinning');
+  let n = 0;
+  (function frame(){
+    if(n >= steps){
+      t.classList.remove('spinning'); void t.offsetWidth; t.classList.add('pop');
+      $('tag').textContent = final.cat.toUpperCase();
+      t.textContent = final.i[0]; $('prompt').textContent = final.i[1];
+      chime(); spinning = false; $('spin').disabled = false; return;
+    }
+    const p = n/steps;
+    t.textContent = all[Math.floor(Math.random()*all.length)].i[0];
+    tick(p); n++;
+    setTimeout(frame, 45 + 330*p*p*p);   // ~45ms at start → ~375ms at the end
+  })();
+}
+$('mute').onclick = () => { muted = !muted; $('mute').textContent = muted ? '🔇' : '🔊'; };
+
+const startLabel = () => state.mode==='deep' ? 'Start 10 min timer' : 'Start 1 min timer';
+function stopTimer(){ clearInterval(state.tick); state.tick=null; $('timer').textContent=''; $('timer').className=''; $('start').textContent = startLabel(); }
+function startTimer(){
+  if(state.tick) return stopTimer();
+  let left = state.mode==='deep' ? 600 : 60;
+  const draw = () => { $('timer').textContent = Math.floor(left/60)+':'+String(left%60).padStart(2,'0'); $('timer').className = left<=10?'low':''; };
+  draw(); $('start').textContent='Stop';
+  state.tick = setInterval(()=>{ left--; draw(); if(left<=0){ stopTimer(); $('timer').textContent="Time!"; } },1000);
+}
+
+$('spin').onclick = spin; $('start').onclick = startTimer;
+$('cat').onchange = stopTimer;
+document.querySelectorAll('#modes button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#modes button').forEach(x=>x.classList.toggle('on',x===b));
+  state.mode = b.dataset.m; stopTimer();
+});
+document.addEventListener('keydown',e=>{ if(e.code==='Space' && e.target.tagName!=='SELECT'){ e.preventDefault(); spin(); }});
+</script>
+</body>
+</html>
